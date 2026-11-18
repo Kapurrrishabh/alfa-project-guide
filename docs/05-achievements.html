@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What it achieves, and its limits · ALFA project guide</title><link rel="stylesheet" href="style.css"></head>
+<body><div class="progress" id="progress"></div><header class="topbar"><button id="menu" type="button" aria-expanded="false" aria-controls="side">☰ Contents</button><a href="index.html">ALFA project guide</a><button id="theme" type="button" aria-label="Switch light or dark">◐</button></header>
+<aside id="side"><a class="home" href="index.html">ALFA project guide</a>
+<input id="search" type="search" placeholder="Search the guide" aria-label="Search the guide"><ol id="results"></ol>
+<ol class="toc"><li><a href="01-project.html"><span class="done" data-page="01-project.html"></span>What the project is</a></li><li><a href="02-design.html"><span class="done" data-page="02-design.html"></span>How the system is designed</a></li><li><a href="03-implementation.html"><span class="done" data-page="03-implementation.html"></span>How it is built, tested and deployed</a></li><li><a href="04-results.html"><span class="done" data-page="04-results.html"></span>What was measured</a></li><li><a href="05-achievements.html" class=active><span class="done" data-page="05-achievements.html"></span>What it achieves, and its limits</a></li><li><a href="06-appendices.html"><span class="done" data-page="06-appendices.html"></span>Code map and the libraries used</a></li><li><a href="glossary.html">Glossary</a></li></ol></aside>
+<div class="scrim" id="scrim"></div><main><h1 id="what-it-achieves-and-its-limits">What it achieves, and its limits</h1>
+<p>Reading time: 5 minutes</p>
+<h2 id="61-summary-of-achievements">6.1 SUMMARY OF ACHIEVEMENTS</h2>
+<p>ALFA answers its research question with a narrower claim than the question suggests, and the narrowness is the result: an agent improves from interaction and outcomes while its model stays frozen, when the part that learns is small (a threshold, a router, a temperature) and is scored against a fixed control. On prices, the distribution is learnable and the direction is not. StockIntel carries these findings into a product that shows its evidence, refuses when it is unsure, and passes 2,482 automated tests.</p>
+<h4 id="key-outcomes-and-learnings">Key outcomes and learnings</h4>
+<ol>
+<li><strong>An agent can learn from feedback without retraining its model.</strong> Three parts learned with the weights frozen: the abstention cut (miss 16.7 → 8.5 points with 60 labels), the router (right and past the cut on a held-out half: 52 → 70 of 125 questions) and the temperature (+0.0078 nats per return at 4.6 SE).</li>
+<li><strong>Faithfulness has to be designed in.</strong> It became learnable only when every answer was reachable by copying, and became structural when the figure guard made answers with unsupported figures impossible to serve; the NLI gate, which checks reworded sentences, still served 13 of 132 bad replies in testing (<a href="04-results.html#tab-nli">Table 5.13</a>). In the final build our code's sentence stood in for every price answer a guard refused, and all 594 were right.</li>
+<li><strong>The data decided more than the algorithm.</strong> Training on 440 more NSE shares cut wrong-company answers on them from 63.5% to 9.0%.</li>
+<li><strong>Distributions are learnable; direction is not.</strong> Volatility, return distributions and ranges beat their baselines; no model beat the base rate on direction.</li>
+<li><strong>Each false conclusion we later caught came from measurement.</strong> <a href="#tab-traps">Table 6.1</a> lists the traps; we caught each one by re-scoring on identical rows, on untouched periods, and on generated answers rather than loss.</li>
+</ol>
+<p class="caption" id="tab-traps"><strong>Table 6.1.</strong> Measurement traps that produced a wrong conclusion before they were caught</p>
+
+<table>
+<thead>
+<tr>
+<th>Trap</th>
+<th>What it looked like</th>
+<th>What was true</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Two numbers, two row sets</td>
+<td>Price head "tied" persistence, 46.9% vs 47.0%</td>
+<td>Head scored on 7 of 101 tickers; on identical rows 49.1% vs 47.8%</td>
+</tr>
+<tr>
+<td>Loss picks the worse model</td>
+<td>Best-loss checkpoint (step 6,000, unseen loss 0.2212)</td>
+<td>It invented figures in 17.2% of answers, against 4.1% for the final one</td>
+</tr>
+<tr>
+<td>The machine slept</td>
+<td>15.5 h of training</td>
+<td>39 minutes of CPU</td>
+</tr>
+<tr>
+<td>Invisible serving bug</td>
+<td>The guard refused grounded answers</td>
+<td>"- 5.6%" read as 5.6%; every test wrote the sign attached</td>
+</tr>
+<tr>
+<td>Leaky calibration</td>
+<td>Rolling GRU calibration held 79.1%</td>
+<td>It reused training-era data; leakage-free gives 80.3%</td>
+</tr>
+<tr>
+<td>A flattering benchmark</td>
+<td>Momentum ETF +2.5 points a year</td>
+<td>Bad listing-day price; clean start +1.9, and the index excludes dividends</td>
+</tr>
+</tbody>
+</table>
+<h2 id="63-limitations">6.3 LIMITATIONS</h2>
+<ol>
+<li>No model predicts short-term direction better than the base rate.</li>
+<li>ALFA's 7.5M-parameter generator is faithful on price answers but cannot write company-facts prose. It reads one 128-token window (about two facts) and writes 15–45 words. An AI reviewer found 96% of its 461 held-out facts answers wrong somewhere in their words, and 54 of the 68 (79%) that clear every guard; its training answers are clean (0.2% repeated 4-grams against 2.8% in its output), yet it fails on 53% of the rows it was trained on. Facts answers are therefore built in code, and fluent wording elsewhere comes from a small LM that only rewords checked drafts.</li>
+<li>Evaluation sets are small (11 worded answers for hallucination, 118 feedback labels), and the agent-side labels came from an AI assistant, not an expert. The Q&amp;A test set holds one dated snapshot per stock, so it measures faithfulness and wording, not whether a view later proves right.</li>
+<li>Backtests on today's index members are survivorship-biased; only relative results and a live ETF check are quoted.</li>
+<li>Everything was trained on one CPU, with one seed and one market regime.</li>
+<li>The full stack needs 12–16 GB of RAM.</li>
+<li>Facts replies to price-shaped questions often miss the point: 12 of the 26 on the template test questions state lines that do not bear on the question. Most reference quotes are off-topic (37 of 41), and a stuttered answer ("on on on") passes every guard.</li>
+<li>The deployment gate check has not yet been run on the live server. The served-path measurement (<a href="04-results.html#tab-final">Table 5.5</a>) predates the later fixes, which were checked by tests and the browser checks (Section 4.3.4); the last two have tests only.</li>
+</ol><label class="mark"><input type="checkbox" data-mark="05-achievements.html"> I have read this page</label><nav class="pager"><a href="04-results.html">← What was measured</a><a href="06-appendices.html">Code map and the libraries used →</a></nav></main><button id="top" type="button" aria-label="Back to top">↑</button><script src="search-index.js"></script><script src="diagrams.js"></script><script src="site.js"></script></body></html>

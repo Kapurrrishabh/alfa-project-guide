@@ -1,0 +1,122 @@
+[
+ [
+  "ALFA",
+  "Adaptive Learning Framework for Agents"
+ ],
+ [
+  "AMFI",
+  "Association of Mutual Funds in India"
+ ],
+ [
+  "API",
+  "Application Programming Interface"
+ ],
+ [
+  "AUC",
+  "Area Under the (ROC) Curve"
+ ],
+ [
+  "BEIR",
+  "Benchmarking Information Retrieval (zero-shot benchmark)"
+ ],
+ [
+  "BM25",
+  "Best Matching 25 (lexical ranking function)"
+ ],
+ [
+  "CAS",
+  "Consolidated Account Statement"
+ ],
+ [
+  "CRPS",
+  "Continuous Ranked Probability Score"
+ ],
+ [
+  "CSP",
+  "Content Security Policy"
+ ],
+ [
+  "ECE",
+  "Expected Calibration Error"
+ ],
+ [
+  "ETF",
+  "Exchange-Traded Fund"
+ ],
+ [
+  "EWMA",
+  "Exponentially Weighted Moving Average"
+ ],
+ [
+  "FiQA",
+  "Financial Opinion Mining and Question Answering"
+ ],
+ [
+  "FK",
+  "Flesch\u2013Kincaid (reading grade)"
+ ],
+ [
+  "GARCH",
+  "Generalised Autoregressive Conditional Heteroskedasticity"
+ ],
+ [
+  "GRU",
+  "Gated Recurrent Unit"
+ ],
+ [
+  "HHEM",
+  "Hughes Hallucination Evaluation Model"
+ ],
+ [
+  "HSTS",
+  "HTTP Strict Transport Security"
+ ],
+ [
+  "LM",
+  "Language Model"
+ ],
+ [
+  "MAE",
+  "Mean Absolute Error"
+ ],
+ [
+  "NAV",
+  "Net Asset Value"
+ ],
+ [
+  "nDCG",
+  "Normalised Discounted Cumulative Gain"
+ ],
+ [
+  "NLI",
+  "Natural Language Inference"
+ ],
+ [
+  "NSE",
+  "National Stock Exchange of India"
+ ],
+ [
+  "OHLCV",
+  "Open, High, Low, Close, Volume"
+ ],
+ [
+  "PWA",
+  "Progressive Web App"
+ ],
+ [
+  "SE",
+  "Standard Error"
+ ],
+ [
+  "SEBI",
+  "Securities and Exchange Board of India"
+ ],
+ [
+  "VM",
+  "Virtual Machine"
+ ],
+ [
+  "WCAG",
+  "Web Content Accessibility Guidelines"
+ ]
+]

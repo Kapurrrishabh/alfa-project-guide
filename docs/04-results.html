@@ -1,0 +1,697 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What was measured · ALFA project guide</title><link rel="stylesheet" href="style.css"></head>
+<body><div class="progress" id="progress"></div><header class="topbar"><button id="menu" type="button" aria-expanded="false" aria-controls="side">☰ Contents</button><a href="index.html">ALFA project guide</a><button id="theme" type="button" aria-label="Switch light or dark">◐</button></header>
+<aside id="side"><a class="home" href="index.html">ALFA project guide</a>
+<input id="search" type="search" placeholder="Search the guide" aria-label="Search the guide"><ol id="results"></ol>
+<ol class="toc"><li><a href="01-project.html"><span class="done" data-page="01-project.html"></span>What the project is</a></li><li><a href="02-design.html"><span class="done" data-page="02-design.html"></span>How the system is designed</a></li><li><a href="03-implementation.html"><span class="done" data-page="03-implementation.html"></span>How it is built, tested and deployed</a></li><li><a href="04-results.html" class=active><span class="done" data-page="04-results.html"></span>What was measured</a></li><li><a href="05-achievements.html"><span class="done" data-page="05-achievements.html"></span>What it achieves, and its limits</a></li><li><a href="06-appendices.html"><span class="done" data-page="06-appendices.html"></span>Code map and the libraries used</a></li><li><a href="glossary.html">Glossary</a></li></ol></aside>
+<div class="scrim" id="scrim"></div><main><h1 id="what-was-measured">What was measured</h1>
+<p>Reading time: 27 minutes</p>
+<p>This chapter reports the measured results behind the deployed system. Unless stated otherwise, every number is on held-out data that chose nothing, and every comparison is on identical rows. Section 5.2 sets each result against the objectives of Chapter 1.</p>
+<h2 id="51-result-analysis">5.1 RESULT ANALYSIS</h2>
+<h3 id="511-pretraining-encoder">5.1.1 Pretraining Encoder</h3>
+<p>The encoder was pretrained twice (<a href="#tab-pretrain">Table 5.1</a>); the first run was interrupted twice before it completed, and the second, after a tokenizer change, is served.</p>
+<p class="caption" id="tab-pretrain"><strong>Table 5.1.</strong> Iterations of the masked-language-model pretraining</p>
+
+<table>
+<thead>
+<tr>
+<th>Run</th>
+<th>What changed</th>
+<th>Steps / time</th>
+<th>Result</th>
+<th>Decision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Smoke test</td>
+<td>Mini corpus, 4,000-piece vocabulary</td>
+<td>208 steps, 0.06 h</td>
+<td>Validation loss 6.4858 (perplexity 655.8); resume test reproduced it exactly</td>
+<td>Training loop and checkpoints work</td>
+</tr>
+<tr>
+<td>Run 1, first process</td>
+<td>Real corpus, original autograd</td>
+<td>1,600 of 49,232; 15.5 h elapsed</td>
+<td>Only 39 min of CPU: the laptop slept, and an autograd leak pushed memory to 10 GB and into swap</td>
+<td>Killed; leak fixed; caffeinate added</td>
+</tr>
+<tr>
+<td>Run 1, final process</td>
+<td>Leak fix, float32 fix, resumed from step 1,000</td>
+<td>49,232 steps, 11.09 h</td>
+<td>Validation loss 3.0248, <strong>perplexity 20.6</strong> (uniform: 8.99 nats, perplexity 8,000)</td>
+<td>Kept; exported as <code>pretrained.npz</code></td>
+</tr>
+<tr>
+<td>Run 2</td>
+<td>Re-learned tokenizer with a finance normaliser; Fed archive added (+0.8M tokens)</td>
+<td>49,924 steps, 6.85 h</td>
+<td>Validation loss 3.0294, <strong>perplexity 20.7</strong></td>
+<td>Served; the extra data neither helped nor hurt</td>
+</tr>
+</tbody>
+</table>
+<p>Both runs follow the same curve: a slow start until step 8,000, a steep fall to step 14,000 and a long tail into the cosine floor; the last 7,000 steps bought only 0.03 nats. Masked-token accuracy on the held-out set was 46.2% (top-1) and 64.4% (top-5) against 0.013% for a random guess, but only 29.8% on number pieces. The encoder learned finance language ("the securities and exchange ___ of india" → <em>board</em>), not arithmetic, which is one reason the final design never lets a model produce a figure it was not given.</p>
+<h3 id="513-advisory-generator-copyable-evidence-and-the-paraphrase-iterations">5.1.3 Advisory Generator: Copyable Evidence and the Paraphrase Iterations</h3>
+<p>To make faithfulness learnable, we built the advisory set so that each figure an answer states is written character for character in its evidence. An evidence ablation showed a model that reads its evidence: blanking cost <strong>+1.042</strong> nats and swapping in another row's evidence cost <strong>+1.946</strong>. Swapping costing more than blanking is the signature of reading: a model that only recites a learned template does fine with no evidence, but badly when it is handed someone else's numbers. It abstained on 100% of unanswerable questions with 0% false refusals. <a href="#tab-arms">Table 5.3</a> gives the run that was served until generator v2 replaced it (unseen wording means questions phrased in ways training never saw).</p>
+<p class="caption" id="tab-arms"><strong>Table 5.3.</strong> The advisory generator served before generator v2</p>
+
+<table>
+<thead>
+<tr>
+<th>Arm</th>
+<th>What changed</th>
+<th>Best unseen loss</th>
+<th>Unseen exact match</th>
+<th>Unsupported figures (unseen)</th>
+<th>Decision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A2 final (served)</td>
+<td>Chat register + frozen encoder, last checkpoint</td>
+<td>0.2496 at end</td>
+<td>36.0%</td>
+<td><strong>0.5%</strong></td>
+<td><strong>Promoted</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Two findings came out of the training runs.</p>
+<p><strong>1. Sentence shape, not vocabulary, was the blocker.</strong> A probe with no training compute measured whether the encoder places a phrasing next to a trained phrasing of the same intent. The pretrained encoder placed an unseen <em>word</em> correctly 100% of the time but an unseen <em>frame</em> only 68% of the time, and task fine-tuning halved that to 32%: catastrophic forgetting, measured. Rewording the data from 46 to 190 phrasings cut the unseen floor by 60% (0.70 → 0.2821), and freezing the encoder cut it again to 0.1717.</p>
+<p><strong>2. The checkpoint with the better loss is the worse model.</strong> In both chat-register arms (A1 with a trainable encoder, A2 with it frozen), the checkpoint that held-out loss picked (step 6,000) lost to the final one on every generated measure: exact match 32.5% vs 39.0% (A1) and 30.5% vs 36.0% (A2); unsupported figures 17.2% vs 4.1% and 14.8% vs 2.4% of answers. The evidence-swap penalty grew from +1.69 to +2.60 between them: the late model commits harder to its evidence, and cross-entropy punishes that commitment on unfamiliar wordings. Since then every promotion in the project rests on generated answers, never on loss.</p>
+<h3 id="514-generator-v2-and-the-final-answer-path">5.1.4 Generator v2 and the Final Answer Path</h3>
+<p>Version 2 widens the served generator beyond the 101 tickers it had copied. It keeps the architecture (7,472,192 parameters, 4,312,640 trained, one 128-token passage) and was trained for one epoch of 37,273 steps at batch 8, about 1.8 hours, on 298,186 rows: the 225,309 advisory rows, 60,529 price rows on 440 added NSE shares, and the 2,058 Q&amp;A passage answers of Section 4.2.2, repeated six times each. The trainer's best checkpoint (step 6,000) was picked on price-question loss alone and was not used. Of four later checkpoints, scored on the old model's promotion rows after its record was reproduced there exactly, step 36,000 was chosen (<a href="#tab-v2">Table 5.4</a>): the final one refused only 15 of the 31 questions that should be refused, and step 30,000 stated more unsupported figures on the added shares. The table scores both models offline on 200 questions for each row (facts: 461 held-out rows); the size of each change is in standard errors (SE) of the difference.</p>
+<p class="caption" id="tab-v2"><strong>Table 5.4.</strong> Generator v2 (step 36,000) against the old served generator, offline</p>
+
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Old model</th>
+<th>v2</th>
+<th>Change (size)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Added shares, casual wording: exact match</td>
+<td>44.0%</td>
+<td>89.5%</td>
+<td>+45.5 pts (11.0 SE)</td>
+</tr>
+<tr>
+<td>Added shares, unseen wording: exact match</td>
+<td>20.0%</td>
+<td>34.0%</td>
+<td>+14.0 pts (3.2 SE)</td>
+</tr>
+<tr>
+<td>Added shares, unseen wording: names the wrong company</td>
+<td>63.5%</td>
+<td>9.0%</td>
+<td>−54.5 pts (13.8 SE)</td>
+</tr>
+<tr>
+<td>Facts questions: figures not in the evidence</td>
+<td>82.7%</td>
+<td>8.6%</td>
+<td>−74.1 pts</td>
+</tr>
+<tr>
+<td>101 stocks, unseen wording: exact match</td>
+<td>36.0%</td>
+<td>40.0%</td>
+<td>+4.0 pts (0.8 SE)</td>
+</tr>
+<tr>
+<td>101 stocks, unseen wording: figures not in the evidence</td>
+<td>0.5%</td>
+<td>0.5%</td>
+<td>none</td>
+</tr>
+<tr>
+<td>101 stocks, unseen wording: should-refuse questions refused</td>
+<td>87.1%</td>
+<td>96.8%</td>
+<td>+9.7 pts</td>
+</tr>
+</tbody>
+</table>
+<p>Above about 2 SE a change is unlikely to be noise. On the 101 stocks v2 only matches the old model, within selection noise too, since the checkpoint was chosen on these rows (paired McNemar p = 0.29). Through the real answer path, v2 answered 91.1% of 1,652 questions on 59 shares outside the 101 at 94.6% precision (old model: 47.3% at 92.5%), and no wrong-company answer reached a user from either. These shares are a weaker test than they look, though, because v2 trained on earlier dates of 48 of them. On 11 shares with no training rows at all, v2 answered 68.8% of questions against 51.0%, at 94.8% against 91.7% precision, but the share guard had to stop the 28.6% of its answers that named another company there. That is the usual case: 2,148 of the 2,635 NSE shares are in neither training set.</p>
+<p><strong>Root causes and design.</strong> Three read-only analyses came before any fix. Facts prose proved beyond a 7.5M-parameter model whose facts rows were 4% of training (Section 6.3); the wrong trend words (47 answers on the 59 shares) and the missed facts route (2 of 20 live questions) trace to the training rule and router data in <a href="03-implementation.html#tab-issues">Table 4.1</a>. So facts answers are built in code from all of the share's facts, correct and explained by construction, and the generator keeps the price answers, where it is measured to be reliable, behind a trend guard that refuses 93 wrong answers on the 101 stocks and lifts precision there from 95.3% to 98.1%.</p>
+<p><a href="#tab-final">Table 5.5</a> sets the final build against round 7, the last measurement before our code's price sentence was added, on the same questions through the real answer path. "Answered / right" is the share of questions answered and the share of those answers that were right.</p>
+<p class="caption" id="tab-final"><strong>Table 5.5.</strong> The served answer path before the code fallback and in the final build</p>
+
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Round 7</th>
+<th>Final</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>101 held stocks, 2,352 price questions: answered / right</td>
+<td>94.6% / 99.7%</td>
+<td>100% / 99.6%</td>
+</tr>
+<tr>
+<td>59 shares outside the 101, 1,416 price questions: answered / right</td>
+<td>85.7% / 99.4%</td>
+<td>100% / 99.5%</td>
+</tr>
+<tr>
+<td>30 untrained shares, 540 price questions: answered / right</td>
+<td>50.6% / 97.4%</td>
+<td>99.6% / 99.6%</td>
+</tr>
+<tr>
+<td>Answers naming the wrong share that reach a user</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>Our code's price sentence: spoken / right</td>
+<td>—</td>
+<td>594 / 594</td>
+</tr>
+<tr>
+<td>Facts replies falsely saying a figure is not held</td>
+<td>63 of 373</td>
+<td>0 of 374</td>
+</tr>
+<tr>
+<td>P/E questions answered</td>
+<td>3 of 61</td>
+<td>60 of 61</td>
+</tr>
+<tr>
+<td>20 live facts questions: get a reply / answer / false</td>
+<td>20 / 4 / 3</td>
+<td>18 / 8 (2 partly) / 0</td>
+</tr>
+<tr>
+<td>Routed right and past the cut: held-out half never tuned on</td>
+<td>52 of 125</td>
+<td>70 of 125</td>
+</tr>
+<tr>
+<td>Routed right and past the cut: facts test questions</td>
+<td>47 of 120</td>
+<td>61 of 120</td>
+</tr>
+<tr>
+<td>Routed right and past the cut: stock Q&amp;A test questions</td>
+<td>142 of 512</td>
+<td>226 of 512</td>
+</tr>
+<tr>
+<td>Routed right and past the cut: test fifth of our templates</td>
+<td>41 of 113</td>
+<td>42 of 113</td>
+</tr>
+<tr>
+<td>Routed right and past the cut: the 373 original questions</td>
+<td>348</td>
+<td>349</td>
+</tr>
+<tr>
+<td>Out-of-domain questions answered</td>
+<td>0 of 12</td>
+<td>0 of 12</td>
+</tr>
+</tbody>
+</table>
+<p>The final build serves generator v2 (step 36,000) at an answer cut of 0.799. When a guard refuses ALFA's price answer, our code's sentence speaks instead: all 594 of its answers were right (95% upper bound on the error rate 0.5%), standing in for the other-share guard 342 times, the trend guard 147, the figure guard 103 and low confidence 2, and ALFA still wrote 2,228 of the 2,352 held answers. Routing was tuned on an independent writer's questions and checked on a half never tuned on (paired gain +18 ± 3.9). These were measured through the real answer path on the final fix round; the later fixes were checked in the browser (Section 4.3.4). <a href="#fig-v2_final">Figure 5.1</a> draws both comparisons.</p>
+<figure id="fig-v2_final"><img src="figures/charts/v2_final.png" alt="Generator v2 against the old model (left); the final answer path against round 7 (right)" loading="lazy"><figcaption><strong>Figure 5.1.</strong> Generator v2 against the old model (left); the final answer path against round 7 (right)</figcaption></figure>
+
+<h3 id="516-self-learning-loop-model-frozen">5.1.6 Self-Learning Loop (Model Frozen)</h3>
+<p><strong>Judges and Calibration.</strong> The oracle and the blind agent judge agreed on 156 of 198 answers (78.8%). Every one of the 42 disagreements went the same way: the agent judged the answer right where the oracle only saw a mismatch with the gold text. Exact match therefore understates the model by about 21 points. The agent's wrong verdicts were dominated by intent misrouting (a buy template answering an overbought question, 14; performance answering an outlook question, 13), which the figure guard cannot see, and which motivated the router.</p>
+<p>The AUC of 0.740 is the ceiling for any threshold or reranker built on this confidence, because a monotone calibration does not change the order.</p>
+<p><strong>The Abstention Cut and the Learning Curve.</strong> Held out, under oracle labels, asking for 50% bought 51.5% correct at 43.8% coverage; asking for 60% bought 58.5% at 32.7%; asking for 70% bought 64.3% at 24.2%, against 31.0% for answering everything. <a href="#fig-learning_curve">Figure 5.3</a> is the research question measured: the miss between promised and delivered precision, as the number of judged feedback rows grows with no weight changed, and <a href="#tab-miss">Table 5.7</a> gives the values. Each point averages 50 random draws; confidence intervals were not computed.</p>
+<figure id="fig-learning_curve"><img src="figures/charts/learning_curve.png" alt="Learning curve: the gap between promised and delivered precision as feedback grows" loading="lazy"><figcaption><strong>Figure 5.3.</strong> Learning curve: the gap between promised and delivered precision as feedback grows</figcaption></figure>
+
+<p class="caption" id="tab-miss"><strong>Table 5.7.</strong> Miss against the promise (percentage points; lower is better)</p>
+
+<table>
+<thead>
+<tr>
+<th>Feedback</th>
+<th>Oracle, 60% promise</th>
+<th>Agent, 80% promise</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>10 judged rows</td>
+<td>12.9</td>
+<td>13.3</td>
+</tr>
+<tr>
+<td>60 judged rows</td>
+<td><strong>8.5</strong></td>
+<td>9.0</td>
+</tr>
+<tr>
+<td>118 judged rows (the whole log)</td>
+<td>9.6</td>
+<td><strong>6.3</strong></td>
+</tr>
+<tr>
+<td>Hand-picked cut 0.9980, no feedback</td>
+<td>16.7</td>
+<td>10.4</td>
+</tr>
+<tr>
+<td>No abstention</td>
+<td>29.2</td>
+<td>27.2</td>
+</tr>
+<tr>
+<td>Ceiling: cut fitted on the scored rows</td>
+<td>1.1</td>
+<td>3.5</td>
+</tr>
+</tbody>
+</table>
+<p>Past ten rows of feedback, the learned cut beats both controls at every log size. At the harder 80% promise the curve was still falling at 118 rows, the end of the log. With oracle labels and an 80% promise (not plotted) the miss never goes below 15.0 points, yet even a cut fitted on the scored rows misses by 11.7. No confidence band of this model is right 80% of the time, so only 3.3 of those points could ever have been learned.</p>
+<p>A session over a live WebSocket, with the router and the combined checkpoint, kept the hand-picked cut until the tenth judged turn (turn 12), then loosened it from 0.998 to 0.971. Over all 17 judged turns it answered 14 and was right on 13.</p>
+<p><strong>Routing with Frozen Weights.</strong> <a href="#tab-router">Table 5.8</a> lists the router iterations.</p>
+<p class="caption" id="tab-router"><strong>Table 5.8.</strong> Router iterations</p>
+
+<table>
+<thead>
+<tr>
+<th>Iteration</th>
+<th>What changed</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Harder set</td>
+<td>Short questions added (373 questions)</td>
+<td>ALFA encoder 93.0%</td>
+</tr>
+<tr>
+<td>bge-small router</td>
+<td>Pretrained contrastive encoder over the same phrasings</td>
+<td><strong>96.8%</strong>; at a 99% precision gate it answers 93.3% (ALFA encoder: 80.3% at the same gate); 12/12 off-topic refused</td>
+</tr>
+</tbody>
+</table>
+<h3 id="518-price-models">5.1.8 Price Models</h3>
+<h4 id="price-head">Price Head</h4>
+<p class="caption" id="tab-pricehead"><strong>Table 5.10.</strong> Iterations of the price head (101 tickers; split by date at the start of 2021)</p>
+
+<table>
+<thead>
+<tr>
+<th>Iteration</th>
+<th>What changed</th>
+<th>Result</th>
+<th>Decision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Direction, both towers</td>
+<td>5-day up / flat / down, 6,000 steps</td>
+<td>Transformer 35.7%, GRU 33.5% vs majority 36.0%; loss flat at ln 3</td>
+<td><strong>Direction is dead</strong>; never offered</td>
+</tr>
+<tr>
+<td>Predictability check</td>
+<td>No model: correlations on 60 tickers</td>
+<td>Trailing → next volatility r = +0.470; trailing → next return r = −0.050</td>
+<td>Retarget to volatility</td>
+</tr>
+<tr>
+<td>Volatility, first scoring</td>
+<td>Volatility tertile + log-scale channel</td>
+<td>GRU 46.9%, transformer 45.7% vs persistence 47.0%</td>
+<td>Read as a tie (wrong: different rows)</td>
+</tr>
+<tr>
+<td>v1, all windows</td>
+<td>Head and persistence both scored on all 28,676 windows; margin rule</td>
+<td><strong>GRU 49.1%</strong> vs persistence 47.8%, majority 39.6%: 4.6 SE</td>
+<td>Served</td>
+</tr>
+<tr>
+<td>v2</td>
+<td>8,000 steps; Platt calibration; first full transformer score; ensemble</td>
+<td><strong>GRU 49.8%</strong> (+2.0 over persistence, 6.7 SE); transformer 46.3%; ensemble 48.9%; ECE 0.027 → 0.022</td>
+<td><strong>Served</strong>, calibrated</td>
+</tr>
+</tbody>
+</table>
+<p>The early "tie" in <a href="#tab-pricehead">Table 5.10</a> was an artefact. The head had been scored on the first 1,920 held-out windows, and because windows are stored ticker by ticker those came from just 7 tickers; the persistence rule had been scored on every seventh window across all 101. On the same rows the GRU wins clearly. The served advisor is chosen by the artifact's own recorded accuracy, baseline and window count through the margin rule, so no caller can flip it.</p>
+<h4 id="path-gru-10-day-ranges-in-stockintel">Path GRU (10-Day Ranges in StockIntel)</h4>
+<p class="caption" id="tab-pathgru"><strong>Table 5.11.</strong> Iterations of the path GRU (train ≤ 2021, choose on 2022–23, test from 2024)</p>
+
+<table>
+<thead>
+<tr>
+<th>Iteration</th>
+<th>What changed</th>
+<th>Result</th>
+<th>Decision</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>v1, 2,000 steps</td>
+<td>Point forecast, 20-day</td>
+<td>Validation skill −0.5935: overfit, 59% worse than "no change"</td>
+<td>Early stopping added</td>
+</tr>
+<tr>
+<td>v1, early stopped</td>
+<td>Best checkpoint at step 150</td>
+<td>5-day MAE 3.21% vs 3.23% for no change; direction 55.1% vs 51.7% (date-grouped edge −1.1 to +8.8 pts)</td>
+<td>Superseded</td>
+</tr>
+<tr>
+<td>v2</td>
+<td>Gaussian likelihood, 10-day; inputs r, |r|, range, market</td>
+<td>Test NLL 0.8337 vs EWMA 0.8711 (gain 0.019–0.058 per day); 10-day range held 83.7% (too wide)</td>
+<td>Calibrate</td>
+</tr>
+<tr>
+<td>Calibration 1</td>
+<td>Validation-fitted multiplier</td>
+<td>75.1% (72.0–78.3%): too narrow</td>
+<td>Rejected</td>
+</tr>
+<tr>
+<td>Calibration 2</td>
+<td>Rolling 12-month multiplier</td>
+<td>79.1% (76.0–82.1%)</td>
+<td>Audit found it reused training-era data</td>
+</tr>
+<tr>
+<td>Calibration 3</td>
+<td>Leakage-free: test outcomes from the trailing year only</td>
+<td><strong>80.3% (76.5–83.7%)</strong> over 3,760 forecasts on 20 dates</td>
+<td><strong>Served</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Across these iterations (<a href="#tab-pathgru">Table 5.11</a>) the path GRU's direction (49.5% vs 50.6%) and 10-day error (4.71% vs 4.68% for no change) are within noise, so its line is shown as a range, never as a call.</p>
+<h3 id="519-return-generator">5.1.9 Return Generator</h3>
+<p>The return generator was trained for 6,000 steps (about 27 minutes) on 691,200 windows before 2021, selected on 2021–22 and tested once on 2023–26 (<a href="#tab-returns">Table 5.12</a>).</p>
+<p class="caption" id="tab-returns"><strong>Table 5.12.</strong> Return generator against GARCH(1,1)-t on the test period (80,576 returns)</p>
+
+<table>
+<thead>
+<tr>
+<th>Measure</th>
+<th>ALFA model</th>
+<th>GARCH(1,1)-t</th>
+<th>Real data</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Negative log score per return</td>
+<td>−2.8031</td>
+<td>−2.7709</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Difference (model − GARCH)</td>
+<td><strong>−0.0323 ± 0.0032 nats (10 SE)</strong></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>5-day CRPS, difference</td>
+<td>−0.0007 ± 0.0006 (tie)</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>20-day CRPS, difference</td>
+<td>−0.0018 ± 0.0013 (tie)</td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td>Hill tail index</td>
+<td>2.98</td>
+<td>2.35</td>
+<td>3.08</td>
+</tr>
+<tr>
+<td>Earth mover's distance, 1-day returns</td>
+<td>0.032</td>
+<td>0.414</td>
+<td>0</td>
+</tr>
+<tr>
+<td>Earth mover's distance, 5-day returns</td>
+<td>0.145</td>
+<td>1.049</td>
+<td>0</td>
+</tr>
+<tr>
+<td>Leverage effect, lags 1–5</td>
+<td>−0.025</td>
+<td>−0.002</td>
+<td>−0.017</td>
+</tr>
+<tr>
+<td>Autocorrelation of |r|, lags 1–5</td>
+<td>0.076</td>
+<td>0.092</td>
+<td>0.047</td>
+</tr>
+<tr>
+<td>Direction hit rate</td>
+<td>51.0%</td>
+<td>—</td>
+<td>51.2% (always the commoner side)</td>
+</tr>
+</tbody>
+</table>
+<p>On the one-step log score the generator is ahead by 10 standard errors, and it draws paths whose tails, return distributions and leverage effect are far closer to the real data than GARCH's (<a href="#tab-returns">Table 5.12</a>). It ties on multi-day CRPS, its volatility clustering is too strong, and it has no direction edge. Letting the temperature learn from each realised return, with every weight fixed, added another <strong>0.0078 ± 0.0017 nats</strong> per return (4.6 SE across 93,437 returns), even though the frozen model was already well calibrated: 89.9% of outcomes fell inside its central 90% interval. In StockIntel the generator draws the gold 10-day fan: on 33 test dates for twelve large caps its 80% range held <strong>77.0%</strong> (72.2–81.8%) of outcomes, against 78.5% for the EWMA band, while being 7% narrower (mean log width 0.104 vs 0.112).</p>
+<h3 id="5110-retrieval">5.1.10 Retrieval</h3>
+<p>Over 400 queries on a 44,811-chunk index, recall@5 was 15.5% for BM25, 12.0% for the hybrid and 1.5% for ALFA's own vectors (random: 0.0%); unrelated chunks sat at cosine 0.925 because the encoder had no contrastive objective. Dense bge-small search then put the endorsed answer first 22.6% of the time against 12.3% for BM25, and on BEIR FiQA-2018 our search scored nDCG@10 0.404 against the published 0.403.</p>
+<h3 id="5111-mvp-benchmark-loop">5.1.11 MVP Benchmark Loop</h3>
+<p>Over five days the served system was improved in a loop against outside benchmarks, one target at a time. <a href="#fig-mvp_loop">Figure 5.4</a> shows every iteration of the four main targets (FiQA retrieval, path GRU coverage, HHEM hallucination rate and reading grade); <a href="#tab-nli">Table 5.13</a> scores the served faithfulness gate, and <a href="#tab-e2e">Table 5.14</a> gives the end-to-end evaluation.</p>
+<figure id="fig-mvp_loop"><img src="figures/charts/mvp_loop.png" alt="The benchmark loop: every iteration of its four main targets" loading="lazy"><figcaption><strong>Figure 5.4.</strong> The benchmark loop: every iteration of its four main targets</figcaption></figure>
+
+<p class="caption" id="tab-nli"><strong>Table 5.13.</strong> The NLI faithfulness gate on 298 labelled replies (entailment threshold 0.5)</p>
+
+<table>
+<thead>
+<tr>
+<th>Configuration</th>
+<th>Judged right</th>
+<th>Bad replies served (of 132)</th>
+<th>Good replies refused (of 166)</th>
+<th>Probe set: bad served</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Sentence NLI with figure binders (merged)</strong></td>
+<td><strong>249</strong></td>
+<td><strong>13</strong></td>
+<td>36</td>
+<td><strong>0 of 7</strong></td>
+</tr>
+</tbody>
+</table>
+<p>The gate costs 0.10 s per reply at the median (0.76 s at the 90th percentile) and about 566 MB of memory. On fresh probes the merged gate refused 8 of 9 bad replies and served all 3 good ones. Our target was to serve at most 5% of the 113 bad replies in the combined probe sets; the merged gate served 13 (11.5%), so the target was not met.</p>
+<p class="caption" id="tab-e2e"><strong>Table 5.14.</strong> End-to-end evaluation on 78 realistic user questions (71 scored, 7 listed as gaps)</p>
+
+<table>
+<thead>
+<tr>
+<th>Measure</th>
+<th>First evaluation</th>
+<th>Final evaluation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Agent gives the right kind of turn</td>
+<td>63/71 (88.7%)</td>
+<td>64/71 (90.1%)</td>
+</tr>
+<tr>
+<td>App sends the question to the right handler</td>
+<td>66/71 (93.0%)</td>
+<td>66/71 (93.0%)</td>
+</tr>
+<tr>
+<td>Agent answered (spoke)</td>
+<td>52/66</td>
+<td>55/66</td>
+</tr>
+<tr>
+<td>Hallucination, HHEM &lt; 0.5</td>
+<td>3/22 (13.6%)</td>
+<td><strong>0/11</strong></td>
+</tr>
+<tr>
+<td>Median reading grade</td>
+<td>10.5 (9.7 after the measurement fix)</td>
+<td><strong>7.1</strong></td>
+</tr>
+<tr>
+<td>Answers above grade 9</td>
+<td>84/136</td>
+<td><strong>21/140</strong></td>
+</tr>
+</tbody>
+</table>
+<p>The three first-round hallucinations were all yes/no questions ("are bond yields falling?"), where the writer gave its own verdict; bare verdicts are now refused. Zero of 11 still allows a true rate of up to 28.5% (the exact two-sided 95% upper bound), so this result is promising rather than settled.</p>
+<h3 id="5112-stockintel-signals-and-models">5.1.12 StockIntel Signals and Models</h3>
+<h4 id="what-did-not-work-on-nse-data">What Did Not Work on NSE Data</h4>
+<ul>
+<li><strong>Patterns:</strong> 11,197 candle events and 3,278 chart-pattern completions across 43 patterns; <strong>0 of 43</strong> had an edge after a Bonferroni correction (|z| ≥ 3.25). The best were a bullish harami (z = 2.14) and a rising-wedge up-break (z = −2.38). Patterns are drawn as context only.</li>
+<li><strong>Direction forecasts:</strong> logistic regression and gradient boosting on 12 stocks and about 11,000 out-of-sample predictions scored about 50% (AUC ≈ 0.50, Brier skill −0.016 to −0.218). Their weight in the fusion step is zero.</li>
+<li><strong>Timing rules (2022–26):</strong> Sharpe ratio for buy-and-hold 0.63, SMA 50/200 0.37, RSI mean reversion 0.21, the replayed technical engine 0.23.</li>
+<li><strong>News sentiment as a forecast:</strong> headline polarity agreed with the next day's return 49.6% ± 2.3% of the time against a 52.6% base rate (456 pairs). On the publication day itself the difference was +0.90% at 2.6 SE, so the lexicon reads headlines correctly; it does not forecast.</li>
+<li><strong>Promoter buying:</strong> +1.65% excess return over 20 days, but random dates on the same stocks gave +0.56%, and only +0.7% remained in liquid stocks, so it is a weak flag only.</li>
+</ul>
+<p><strong>Momentum: The Signal That Survived.</strong> On today's Nifty 500 (survivorship-biased) semi-annual momentum returned 25.1% a year against 10.7% for the index and 15.1% for equal weight, with a −35% maximum drawdown; a 10% stop cut it to 14.7%.</p>
+<p>Using today's index members as history inflates absolute returns by about 8 points a year, so the decisive check is the Aditya Birla Sun Life Nifty 200 Momentum 30 ETF (NSE: MOMENTUM; prices from Yahoo Finance): from a clean start a week after its listing to the end of our test period (about four years) it returned 12.24% a year against 10.30% for the Nifty 500 price index, <strong>+1.9 points a year</strong>; the app's record, extended by 11 more days, reads +2.1. A first reading of +2.5 points had been flattered by a bad listing-day price, and the index excludes dividends that the ETF keeps, so the true edge is somewhat smaller. The edge was uneven by year (<a href="#fig-momentum">Figure 5.5</a>). An internal audit also found that the 10% stop pushed on every momentum buy wiped out most of the backtested edge (14.65% vs 25.13% CAGR); this is recorded as an open product decision.</p>
+<figure id="fig-momentum"><img src="figures/charts/momentum.png" alt="Live check of the momentum method: the real ETF against the Nifty 500 price index" loading="lazy"><figcaption><strong>Figure 5.5.</strong> Live check of the momentum method: the real ETF against the Nifty 500 price index</figcaption></figure>
+
+<p><strong>Open-Source Forecasters Fine-Tuned on NSE.</strong> We fine-tuned two open models on the NSE panel with the same date splits as the path GRU: Chronos-2-small, 28M parameters, and the Kronos-small candlestick model.</p>
+<figure id="fig-open_models"><img src="figures/charts/open_models.png" alt="Open-source forecasters and our models against simple baselines on NSE" loading="lazy"><figcaption><strong>Figure 5.6.</strong> Open-source forecasters and our models against simple baselines on NSE</figcaption></figure>
+
+<p>Fine-tuning made both models better calibrated and Kronos far less wrong (<a href="#fig-open_models">Figure 5.6</a>), but neither beat the base rate on direction or the EWMA band on range error. They are served as labelled, optional layers with their own records.</p>
+<p><strong>Choosing the Analyst-Note Writer.</strong> Phi-4-mini passed 22/24, but 7 of those had moved one model's caveat onto another, which the checker missed. Moving the caveat beside its model and adding a check fixed it: Phi-4-mini then passed 22/24, all 22 correct by hand (18.5 s per note on CPU, 5.6 s on GPU). A number check alone misses misattribution, so the language model is kept as a paraphraser and our code stays the judge.</p>
+<h2 id="52-comparison">5.2 COMPARISON</h2>
+<p><a href="#tab-objectives">Table 5.15</a> sets the five objectives of <a href="01-project.html#tab-objectives_plan">Table 1.1</a> against their final measured results; the last two rows are additional checks.</p>
+<p class="caption" id="tab-objectives"><strong>Table 5.15.</strong> Objectives from Chapter 1 and the final measured result</p>
+
+<table>
+<thead>
+<tr>
+<th>Objective</th>
+<th>Target</th>
+<th>Final result</th>
+<th>Met?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. Build every ALFA model from scratch, gradients verified</td>
+<td>Import guard green; all gradient checks pass</td>
+<td>326 import-guard tests and 48 gradient tests pass; no deep-learning library in any ALFA model</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>2. Faithful answers (HHEM-2.1-Open)</td>
+<td>≤ 5% hallucinated</td>
+<td>0 of 11 worded answers (first evaluation: 3 of 22)</td>
+<td>Yes, small sample</td>
+</tr>
+<tr>
+<td>2. Plain English</td>
+<td>Median FK grade ≤ 8</td>
+<td>7.1 (first evaluation: 10.5; 9.7 after a measurement fix)</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>3. Improve from feedback with the model frozen</td>
+<td>Beat a no-feedback control</td>
+<td>Miss 8.5 points with 60 labels vs 16.7 for the hand-picked cut and 29.2 for no abstention</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>4. Honest 10-day ranges</td>
+<td>80% inside the 95% interval</td>
+<td>Path GRU 80.3% (76.5–83.7%); ALFA fan 77.0% (72.2–81.8%)</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>4. Retrieval benchmark</td>
+<td>nDCG@10 ≥ 0.403 on BEIR FiQA</td>
+<td>0.404</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>5. Secure, accessible, tested application</td>
+<td>Every private route refuses anonymous calls; no serious axe issue</td>
+<td>Anonymous walk over all routes passes; axe clean on all pages; 2,482 tests pass</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Additional: routing to the right kind of answer</td>
+<td>≥ 90%</td>
+<td>Agent 64/71 (90.1%); app handler 66/71 (93.0%)</td>
+<td>Yes, narrowly</td>
+</tr>
+<tr>
+<td>Additional: directional price skill</td>
+<td>(not a target, a hypothesis)</td>
+<td>35.7% vs 36.0% majority class: none</td>
+<td>Hypothesis rejected</td>
+</tr>
+</tbody>
+</table>
+<h2 id="53-economic-analysis">5.3 ECONOMIC ANALYSIS</h2>
+<p><a href="#tab-bom">Table 5.16</a> lists what the project needed and what it cost. The VM figures are estimates from Azure's price list, not a bill.</p>
+<p class="caption" id="tab-bom"><strong>Table 5.16.</strong> Bill of materials and running costs</p>
+
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Cost</th>
+<th>Note</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Training hardware</td>
+<td>No purchase</td>
+<td>One Apple M4 Pro laptop the team already owned; ALFA's models were trained on its CPU</td>
+</tr>
+<tr>
+<td>Cloud VM (Azure for Students)</td>
+<td>About $0.17 an hour while on, plus about $8–9 a month for disk and IP</td>
+<td>At about 2 hours a day, the $100 student credit lasts about 5 months</td>
+</tr>
+<tr>
+<td>GPU models (ZeroGPU Space)</td>
+<td>Free</td>
+<td>Hugging Face's shared GPUs, used only when called</td>
+</tr>
+<tr>
+<td>Domain and HTTPS</td>
+<td>Free</td>
+<td>DuckDNS name; certificate obtained by Caddy</td>
+</tr>
+<tr>
+<td>Data</td>
+<td>Free</td>
+<td>Public sources</td>
+</tr>
+<tr>
+<td>Software</td>
+<td>Free</td>
+<td>Open source</td>
+</tr>
+<tr>
+<td>AI coding assistant</td>
+<td>Not in the project's records</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Cost and benefit.</strong> At about 2 hours a day the VM costs about $18–19 a month, which the student credit covers; the main cost is the team's time. For that, one laptop and one VM run a tested advisory app for every NSE share, with each model's record shown beside its output.</p>
+<p><strong>Resource use.</strong> ALFA's training ran on the laptop's CPU: pretraining took 11.09 h and 6.85 h (<a href="#tab-pretrain">Table 5.1</a>), generator v2 about 1.8 h and the return generator about 27 minutes. In service the agent uses about 5.1–5.4 GB of memory (10.3 GB at its peak while loading, on an earlier build) and the app, without PyTorch, 133 MB idle and 222 MB at its peak (<a href="03-implementation.html#tab-perf">Table 4.4</a>). The full test suite runs in about 6 minutes.</p><label class="mark"><input type="checkbox" data-mark="04-results.html"> I have read this page</label><nav class="pager"><a href="03-implementation.html">← How it is built, tested and deployed</a><a href="05-achievements.html">What it achieves, and its limits →</a></nav></main><button id="top" type="button" aria-label="Back to top">↑</button><script src="search-index.js"></script><script src="diagrams.js"></script><script src="site.js"></script></body></html>

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code map and the libraries used · ALFA project guide</title><link rel="stylesheet" href="style.css"></head>
+<body><div class="progress" id="progress"></div><header class="topbar"><button id="menu" type="button" aria-expanded="false" aria-controls="side">☰ Contents</button><a href="index.html">ALFA project guide</a><button id="theme" type="button" aria-label="Switch light or dark">◐</button></header>
+<aside id="side"><a class="home" href="index.html">ALFA project guide</a>
+<input id="search" type="search" placeholder="Search the guide" aria-label="Search the guide"><ol id="results"></ol>
+<ol class="toc"><li><a href="01-project.html"><span class="done" data-page="01-project.html"></span>What the project is</a></li><li><a href="02-design.html"><span class="done" data-page="02-design.html"></span>How the system is designed</a></li><li><a href="03-implementation.html"><span class="done" data-page="03-implementation.html"></span>How it is built, tested and deployed</a></li><li><a href="04-results.html"><span class="done" data-page="04-results.html"></span>What was measured</a></li><li><a href="05-achievements.html"><span class="done" data-page="05-achievements.html"></span>What it achieves, and its limits</a></li><li><a href="06-appendices.html" class=active><span class="done" data-page="06-appendices.html"></span>Code map and the libraries used</a></li><li><a href="glossary.html">Glossary</a></li></ol></aside>
+<div class="scrim" id="scrim"></div><main><h1 id="code-map-and-the-libraries-used">Code map and the libraries used</h1>
+<p>Reading time: 5 minutes</p>
+<h2 id="appendix-a-project-directory-structure">APPENDIX A: PROJECT DIRECTORY STRUCTURE</h2>
+<p>The repository (<a href="#tab-tree">Table A.1</a>) is one Python package (<code>backend</code>) with the ALFA models in <code>models/</code> (our NumPy framework), open-source add-ons in <code>models/external/</code>, the application in <code>api/</code>, <code>advisory/</code>, <code>user/</code> and <code>database/</code>, a framework-free <code>frontend/</code>, and deployment in <code>deploy/</code>.</p>
+<p class="caption" id="tab-tree"><strong>Table A.1.</strong> Project directory structure (one repository; rows after `backend/backend/` are inside it)</p>
+
+<table>
+<thead>
+<tr>
+<th>Folder</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>frontend/</code></td>
+<td>Web app: app.js, app.css, pages, service worker, manifest, guide</td>
+</tr>
+<tr>
+<td><code>backend/pyproject.toml</code></td>
+<td>One package, backend; extras: dev, ml, cloud, collect, cas</td>
+</tr>
+<tr>
+<td><code>backend/tests/models/</code></td>
+<td>ALFA tests: gradients, import guard, agent, retrieval, faithfulness</td>
+</tr>
+<tr>
+<td><code>backend/tests/app/</code></td>
+<td>Application tests: accounts, quota, funds, signals, end-to-end gate</td>
+</tr>
+<tr>
+<td><code>backend/tests/ui/</code></td>
+<td>212 Playwright browser tests with axe accessibility checks</td>
+</tr>
+<tr>
+<td><code>backend/backend/</code></td>
+<td>The Python package</td>
+</tr>
+<tr>
+<td><code>api/</code></td>
+<td>FastAPI app, accounts, hub, orchestrator, quota, agent server</td>
+</tr>
+<tr>
+<td><code>models/core/</code></td>
+<td>Autograd, layers (attention, encoder, decoder, GRU), AdamW, tokenizer</td>
+</tr>
+<tr>
+<td><code>models/networks/</code></td>
+<td>Generator, text tower, price heads, path GRU, return model, GARCH</td>
+</tr>
+<tr>
+<td><code>models/data/</code>, <code>learning/</code></td>
+<td>Datasets; feedback store, calibration, abstention, preference</td>
+</tr>
+<tr>
+<td><code>models/agent/</code>, <code>guardrails/</code></td>
+<td>Agent runtime (route, assemble, generate, screen); answer checks</td>
+</tr>
+<tr>
+<td><code>models/serving/</code></td>
+<td>What the app serves: ALFA fan, GRU line, price head, registry</td>
+</tr>
+<tr>
+<td><code>models/training/</code></td>
+<td>Every training and evaluation script</td>
+</tr>
+<tr>
+<td><code>models/external/</code></td>
+<td>Open-source models: bge-small, NLI gate, Chronos-2, Kronos, writer LMs</td>
+</tr>
+<tr>
+<td><code>models/artifacts/</code></td>
+<td>Weights and their own test records (not in git)</td>
+</tr>
+<tr>
+<td><code>advisory/</code></td>
+<td>Indicators, patterns, fundamentals, sentiment, signals, note, meanings</td>
+</tr>
+<tr>
+<td><code>knowledge_base/</code></td>
+<td>76 lessons and the passage index the agent reads</td>
+</tr>
+<tr>
+<td><code>user/portfolio/</code></td>
+<td>Portfolio logic, broker importers, CAS reader, mutual funds</td>
+</tr>
+<tr>
+<td><code>database/</code></td>
+<td>SQLite stores, Yahoo, NSE and AMFI sources, live prices, corpus collector</td>
+</tr>
+<tr>
+<td><code>deploy/oracle/</code></td>
+<td>compose.yaml, Caddyfile, setup.sh, check_gate.sh</td>
+</tr>
+<tr>
+<td><code>docs/</code></td>
+<td>Architecture diagrams, design notes, research notes, IEEE paper</td>
+</tr>
+</tbody>
+</table>
+<h2 id="appendix-b-open-source-libraries-models-and-data-used">APPENDIX B: OPEN-SOURCE LIBRARIES, MODELS AND DATA USED</h2>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Used in this project</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Libraries</td>
+<td>NumPy, pandas, scikit-learn (baselines only), FastAPI, Uvicorn, Pydantic, fastapi-users, SQLAlchemy, aiosqlite, httpx, requests, websockets, curl_cffi, yfinance, feedparser, beautifulsoup4, pypdf, py7zr, openpyxl, defusedxml, casparser, PyTorch, einops, chronos-forecasting, sentence-transformers, Hugging Face Hub, gradio_client, anthropic (optional; off in the served app), pytest, Playwright, axe-core, Docker and Caddy. The web front end is plain HTML, CSS and JavaScript.</td>
+</tr>
+<tr>
+<td>Pretrained add-ons</td>
+<td>bge-small-en-v1.5 (routing, search), ms-marco-MiniLM-L-6-v2 (lesson re-ranking), nli-deberta-v3-small (faithfulness gate), Chronos-2-small and Kronos-small (fine-tuned by us on NSE), Phi-4-mini (rewording notes), HHEM-2.1-Open (evaluation only).</td>
+</tr>
+<tr>
+<td>Data sources</td>
+<td>Yahoo Finance, NSE, AMFI, mfapi.in, SEC EDGAR, the Federal Reserve, Stack Exchange, Wikipedia, OpenStax and permitted RSS newswires.</td>
+</tr>
+</tbody>
+</table><label class="mark"><input type="checkbox" data-mark="06-appendices.html"> I have read this page</label><nav class="pager"><a href="05-achievements.html">← What it achieves, and its limits</a><span></span></nav></main><button id="top" type="button" aria-label="Back to top">↑</button><script src="search-index.js"></script><script src="diagrams.js"></script><script src="site.js"></script></body></html>

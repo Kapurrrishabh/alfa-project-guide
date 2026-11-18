@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What the project is · ALFA project guide</title><link rel="stylesheet" href="style.css"></head>
+<body><div class="progress" id="progress"></div><header class="topbar"><button id="menu" type="button" aria-expanded="false" aria-controls="side">☰ Contents</button><a href="index.html">ALFA project guide</a><button id="theme" type="button" aria-label="Switch light or dark">◐</button></header>
+<aside id="side"><a class="home" href="index.html">ALFA project guide</a>
+<input id="search" type="search" placeholder="Search the guide" aria-label="Search the guide"><ol id="results"></ol>
+<ol class="toc"><li><a href="01-project.html" class=active><span class="done" data-page="01-project.html"></span>What the project is</a></li><li><a href="02-design.html"><span class="done" data-page="02-design.html"></span>How the system is designed</a></li><li><a href="03-implementation.html"><span class="done" data-page="03-implementation.html"></span>How it is built, tested and deployed</a></li><li><a href="04-results.html"><span class="done" data-page="04-results.html"></span>What was measured</a></li><li><a href="05-achievements.html"><span class="done" data-page="05-achievements.html"></span>What it achieves, and its limits</a></li><li><a href="06-appendices.html"><span class="done" data-page="06-appendices.html"></span>Code map and the libraries used</a></li><li><a href="glossary.html">Glossary</a></li></ol></aside>
+<div class="scrim" id="scrim"></div><main><h1 id="what-the-project-is">What the project is</h1>
+<p>Reading time: 5 minutes</p>
+<h2 id="11-background">1.1 BACKGROUND</h2>
+<p>Many investor apps now add "AI predictions", yet accuracy tuned on the data it is reported on often fails out of sample.</p>
+<p>This project continues our minor project, Fin-Intel, which combined a GRU price model, FinBERT sentiment and fundamentals into Buy/Hold/Sell calls and reported about 75% accuracy. When we measured the same kind of task again with a strict split by date and the majority class as the baseline, the edge disappeared: five-day direction scored 35.7% against 36.0%. That changed the goal. The major project asks two questions:</p>
+<ol>
+<li><strong>Research:</strong> can an advisory agent get better from conversations, outcomes and feedback while the model underneath it is not retrained? To answer this we built <strong>ALFA</strong> (Adaptive Learning Framework for Agents) from scratch on our own NumPy deep-learning library, small enough that every part can be measured.</li>
+<li><strong>Product:</strong> can tested models be offered to ordinary investors honestly? For this we built <strong>StockIntel</strong>, a web application for NSE stocks that shows a verdict with reasons on both sides, ALFA's forecast ranges, a momentum signal system, portfolios, mutual funds and a chat assistant. Every figure it shows comes from a measured test record.</li>
+</ol>
+<p>One rule joins the two halves: a model is used only for what it beats a simple baseline at, on the same rows, by more than its own measurement noise.</p>
+<p>Our first measurements set the direction of the work:</p>
+<ul>
+<li><strong>Direction is not learnable:</strong> 35.7% (transformer) and 33.5% (GRU) against a 36.0% majority class on 28,676 held-out windows.</li>
+<li><strong>Volatility is learnable:</strong> the GRU reached 49.8% against 47.8% for the persistence rule.</li>
+<li><strong>Only momentum survives on NSE:</strong> the real Nifty200 Momentum 30 ETF beat the Nifty 500 price index by about 2 points a year over about four years; patterns, timing rules and direction forecasts did not.</li>
+</ul>
+<p><strong>Type of project.</strong> Development-cum-Research Project. The research half builds and measures every model; the development half delivers a secure, tested, deployable web application around them.</p>
+<h2 id="12-problem-definition-and-objectives">1.2 PROBLEM DEFINITION AND OBJECTIVES</h2>
+<ol>
+<li><strong>Accuracy that does not survive an honest test.</strong> Studies often shuffle time-ordered data or compare against weak baselines; daily returns are close to unpredictable, so high accuracy usually signals leakage.</li>
+<li><strong>Fluent answers that invent numbers.</strong> Language models state figures their sources do not contain, and an invented figure looks exactly like a real one.</li>
+<li><strong>Agents that cannot say "I don't know".</strong> An advisory agent should refuse when its evidence is weak and say why.</li>
+<li><strong>Learning by retraining everything.</strong> Fine-tuning from feedback is costly and forgets earlier skills.</li>
+<li><strong>No track record.</strong> Users cannot judge a signal without knowing how it performed before.</li>
+</ol>
+<p><strong>Problem statement:</strong> build a finance agent that answers only from evidence and learns from feedback without retraining its model, inside a secure, tested application that shows the evidence and the record behind every figure.</p>
+<p>Five measurable objectives guided the work (<a href="#tab-objectives_plan">Table 1.1</a>).</p>
+<p class="caption" id="tab-objectives_plan"><strong>Table 1.1.</strong> Objectives and the targets set before the final evaluation</p>
+
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Objective</th>
+<th>Measurable target</th>
+<th>Basis</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Every ALFA model built from scratch</td>
+<td>Import guard green; all gradient checks pass</td>
+<td>Every part can then be measured</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Answers only from evidence, in plain English</td>
+<td>Served hallucinations (HHEM-2.1-Open) ≤ 5%; median FK grade ≤ 8</td>
+<td>Leading models sit near 1–3% on the public leaderboard; plain-language guidance</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Learning from feedback with the model frozen</td>
+<td>Beats a no-feedback control</td>
+<td>Project margin rule</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Honest forecasts and search</td>
+<td>10-day 80% ranges hold 80% (within the 95% interval); BEIR FiQA nDCG@10 ≥ 0.403</td>
+<td>Definition of a calibrated range; published score for bge-small</td>
+</tr>
+<tr>
+<td>5</td>
+<td>A secure, accessible, tested application</td>
+<td>Every private route refuses anonymous calls; no serious axe issue</td>
+<td>Each user sees only their own data; WCAG 2.2</td>
+</tr>
+</tbody>
+</table>
+<p>Any model is promoted only if it beats the served one by more than one standard error on identical rows.</p>
+<h2 id="15-scope-and-limitations">1.5 SCOPE AND LIMITATIONS</h2>
+<p><strong>Scope.</strong> The chat and the ALFA agent cover price, risk and company-facts questions on the 101 study stocks and on any NSE main-board share, fetched on demand. StockIntel is decision support, not investment advice: it shows no price-direction call. All ALFA models were trained on one laptop CPU, with one seed and one market regime, in English only; Section 6.3 lists the limits in full.</p><label class="mark"><input type="checkbox" data-mark="01-project.html"> I have read this page</label><nav class="pager"><span></span><a href="02-design.html">How the system is designed →</a></nav></main><button id="top" type="button" aria-label="Back to top">↑</button><script src="search-index.js"></script><script src="diagrams.js"></script><script src="site.js"></script></body></html>

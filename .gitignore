@@ -1,0 +1,5 @@
+.venv/
+__pycache__/
+.DS_Store
+# holds the names and numbers it searches for, so it never leaves this Mac
+privacy_scan.sh

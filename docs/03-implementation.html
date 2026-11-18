@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How it is built, tested and deployed · ALFA project guide</title><link rel="stylesheet" href="style.css"></head>
+<body><div class="progress" id="progress"></div><header class="topbar"><button id="menu" type="button" aria-expanded="false" aria-controls="side">☰ Contents</button><a href="index.html">ALFA project guide</a><button id="theme" type="button" aria-label="Switch light or dark">◐</button></header>
+<aside id="side"><a class="home" href="index.html">ALFA project guide</a>
+<input id="search" type="search" placeholder="Search the guide" aria-label="Search the guide"><ol id="results"></ol>
+<ol class="toc"><li><a href="01-project.html"><span class="done" data-page="01-project.html"></span>What the project is</a></li><li><a href="02-design.html"><span class="done" data-page="02-design.html"></span>How the system is designed</a></li><li><a href="03-implementation.html" class=active><span class="done" data-page="03-implementation.html"></span>How it is built, tested and deployed</a></li><li><a href="04-results.html"><span class="done" data-page="04-results.html"></span>What was measured</a></li><li><a href="05-achievements.html"><span class="done" data-page="05-achievements.html"></span>What it achieves, and its limits</a></li><li><a href="06-appendices.html"><span class="done" data-page="06-appendices.html"></span>Code map and the libraries used</a></li><li><a href="glossary.html">Glossary</a></li></ol></aside>
+<div class="scrim" id="scrim"></div><main><h1 id="how-it-is-built-tested-and-deployed">How it is built, tested and deployed</h1>
+<p>Reading time: 23 minutes</p>
+<h2 id="41-development-details">4.1 DEVELOPMENT DETAILS</h2>
+<p>We built the system in this order: our framework and the pretraining encoder; the generators and the learning loop; the agent and its serving path; StockIntel; the deployment; generator v2 and the code-built answers. Appendix A gives the repository's layout (<a href="06-appendices.html#tab-tree">Table A.1</a>).</p>
+<h3 id="411-stockintel-backend-and-frontend">4.1.1 StockIntel Backend and Frontend</h3>
+<ul>
+<li><strong>Server:</strong> FastAPI (79 routes); fastapi-users with email and Google sign-in; the security measures are in Section 4.4.</li>
+<li><strong>Engines:</strong> technical indicators, 15 candle and 19 chart-pattern rules, fundamentals, sentiment, risk and regime, fused into reasons for and against.</li>
+<li><strong>Momentum signal:</strong> the NSE Nifty200 Momentum 30 method, Section 3.3.8.</li>
+<li><strong>Chat:</strong> the chat matches each question against NSE's own lists, by symbol or company name: every share on the main board (2,635 in our cached copy) and the real-estate trusts of the Nifty 500, refreshed weekly, with prices fetched on demand. Our handlers answer what they can, and a small LM (Phi-4-mini) may only pick a handler. ALFA is also asked by default, and its answer is shown with the evidence it retrieved; its lessons are ordered by a re-ranker. Section 3.2.8 gives the order of the two replies.</li>
+<li><strong>Company facts:</strong> valuation, fundamentals and business questions are answered by code from all of the share's facts (Section 3.2.8); Section 5.1.4 explains why.</li>
+<li><strong>Analyst note:</strong> our code decides every judgement; a small LM may only reword a note, and its draft is served only if all checks pass. An NLI model checks each reworded sentence against its sources.</li>
+<li><strong>Explanations:</strong> every plain meaning on the site comes from one table in our code (stock page, chart captions, chat and facts answers), and each figure states the window it covers, read from its own record, such as the date the deepest drawdown is measured from.</li>
+<li><strong>Price panel:</strong> when the 12-hour cache runs out, the stale panel is served at once while one background download replaces it; before, the first request waited for 501 shares to download.</li>
+<li><strong>Frontend:</strong> plain JavaScript and SVG charts, light and dark themes, installable on phones, WCAG 2.2 checked.</li>
+</ul>
+<h3 id="412-deployment">4.1.2 Deployment</h3>
+<p>Five Docker Compose services run on one Ubuntu VM on Azure for Students, started on demand (<a href="#fig-deployment">Figure 4.1</a>): Caddy (the only public port, 443), the app, the ALFA agent on a private network, and two workers that refresh news and prices. The language model and the GPU models run on a ZeroGPU Space.</p>
+<figure id="fig-deployment" class="interactive"><div class="diagram" data-diagram="deployment"></div><figcaption><strong>Figure 4.1.</strong> Deployment with Docker Compose (interactive)</figcaption><details class="original"><summary>The report's original figure</summary><img src="figures/diagrams/deployment.png" alt="Deployment with Docker Compose" loading="lazy"></details></figure>
+
+<h3 id="413-implementation-issues">4.1.3 Implementation Issues</h3>
+<p><a href="#tab-issues">Table 4.1</a> lists the main problems we met, what caused each and how it was fixed.</p>
+<p class="caption" id="tab-issues"><strong>Table 4.1.</strong> Main implementation issues and their fixes</p>
+
+<table>
+<thead>
+<tr>
+<th>Issue</th>
+<th>What happened</th>
+<th>Fix and result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Autograd memory leak</td>
+<td>The backward closure held its own output, so memory grew from 3.4 to 10 GB in 8 steps and the machine swapped</td>
+<td>Pass the gradient into <code>backward(gradient)</code>; memory flat at 3.66 GB; a test now checks the graph is freed</td>
+</tr>
+<tr>
+<td>Float64 promotion</td>
+<td>A float64 gradient forced the head's matrix multiply into double precision</td>
+<td>Keep float32; step time 0.993 → 0.440 s in isolation (about 1.4× in the full run)</td>
+</tr>
+<tr>
+<td>Laptop sleep</td>
+<td>A pretraining run logged 15.5 h of wall time but only 39 min of CPU</td>
+<td>Every long run wrapped in <code>caffeinate</code>; compare CPU time with elapsed time before trusting progress</td>
+</tr>
+<tr>
+<td>Volatility removed from input</td>
+<td>Z-scoring each window divided out the trailing volatility it should predict</td>
+<td>A log-scale channel; volatility became learnable</td>
+</tr>
+<tr>
+<td>Minus sign split from digits</td>
+<td>Decoding wrote "- 5.6%", which the guard read as 5.6% and refused</td>
+<td>Unsigned answer figures match signed evidence figures of the same size; signed ones must match exactly</td>
+</tr>
+<tr>
+<td>uint16 token ids</td>
+<td>The −100 ignore index wrapped to 65,436, a valid token</td>
+<td>Widen before masking; pinned by a test</td>
+</tr>
+<tr>
+<td>Stale app process</td>
+<td>An app process started three weeks earlier still served old code, giving 500 and 404 errors</td>
+<td>Restarted the server before measuring anything further</td>
+</tr>
+<tr>
+<td>Flaky browser tests</td>
+<td>All tabs shared one user's 120-a-minute limit</td>
+<td>Per-test limits in the fixture; suite time 5.5 → 3 minutes</td>
+</tr>
+<tr>
+<td>Reset-limit bypass</td>
+<td>Address variants and an "Application/JSON" content type skipped the per-email limit</td>
+<td>Normalise exactly as the route does; regression tests</td>
+</tr>
+<tr>
+<td>Mixed currencies</td>
+<td>Infosys statements in USD against an INR price gave a P/E of 1,250</td>
+<td>Refuse ratios across currencies, with the reason</td>
+</tr>
+<tr>
+<td>Wrong company on new shares</td>
+<td>Trained on 101 tickers, the generator named another company in 63.5% of answers on 440 new shares</td>
+<td>A share guard refuses them; v2, trained on those shares, cut it to 9.0%; none reaches a user in the final build</td>
+</tr>
+<tr>
+<td>False trend words</td>
+<td>The training rule said "between its averages" whenever the averages were out of order: 47% false</td>
+<td>A trend guard refuses them, and our code's sentence stands in (147 times in the final measurement)</td>
+</tr>
+<tr>
+<td>Short facts questions misrouted</td>
+<td>Only 12 short facts examples; a short question lost its stock name before matching</td>
+<td>Examples from our 255 short templates, a fifth held out; another writer's held-out questions right and sure: 52 → 70 of 125</td>
+</tr>
+<tr>
+<td>Two copies of the trend rule</td>
+<td>The training gold and the guard each had their own copy; old served targets held a false "between" in 5,891 of 12,409</td>
+<td>The gold now calls the guard's rule</td>
+</tr>
+<tr>
+<td>Company facts misread</td>
+<td>Profiles were cut at the first full stop (23 of 185); interest cover came from Yahoo's EBIT line, for one share from an older year</td>
+<td>Profile read in full; cover from the operating-income line and year: 167 of 171 changed, 34 by 25% or more, 7 changed sign</td>
+</tr>
+<tr>
+<td>Stale price data</td>
+<td>49 of 98 held price files ended on a part session; in the browser, a panel cached by old code blocked every verdict</td>
+<td>Stale files fetched again when served; verdicts work on the old panel, and one background download replaces it</td>
+</tr>
+</tbody>
+</table>
+<h3 id="414-application-screenshots">4.1.4 Application Screenshots</h3>
+<p>The screenshots (<a href="#fig-stock_tcs">Figure 4.2</a> to <a href="#fig-stock_projection">Figure 4.4</a>) were taken from the running application with live NSE prices and a test account holding TCS, Infosys and HDFC Bank.</p>
+<h4 id="observations">Observations</h4>
+<ol>
+<li>The verdict on the TCS page (<a href="#fig-stock_tcs">Figure 4.2</a>; "sell at rebalance", rank 118 of 197) comes from the momentum rule, and the page shows the reasons on both sides: strong return on equity and a rising swing structure for, weak momentum against.</li>
+<li>Every forecast layer carries its record (<a href="#fig-stock_projection">Figure 4.4</a>): the ALFA fan, the GRU median and paths are labelled with their tested coverage, and the page never shows a direction.</li>
+<li>Home reports the remaining AI allowance ("10 of 10 AI answers left today") so the user knows when the language model will stop.</li>
+<li>The phone layout (<a href="#fig-phone_stock">Figure 4.3</a>) puts the verdict first and passes the browser tests at 360 px.</li>
+<li><a href="#fig-chat_answer">Figure 4.5</a>, from the last browser check (Section 4.3.4) on a temporary account with no holdings, shows ALFA answering both parts of a TCS question, with its price basis, before our tested signal ("DON'T BUY", rank 120 of 197).</li>
+</ol>
+<figure id="fig-stock_tcs"><img src="figures/screens/stock_tcs.png" alt="Stock page for TCS: price, ratios, the technical chart and the "Should I buy?" verdict" loading="lazy"><figcaption><strong>Figure 4.2.</strong> Stock page for TCS: price, ratios, the technical chart and the "Should I buy?" verdict</figcaption></figure>
+<figure id="fig-phone_stock"><img src="figures/screens/phone_stock.png" alt="Stock page on a phone: the verdict comes before the chart" loading="lazy"><figcaption><strong>Figure 4.3.</strong> Stock page on a phone: the verdict comes before the chart</figcaption></figure>
+
+<figure id="fig-stock_projection"><img src="figures/screens/stock_projection.png" alt="Price & projection tab for TCS: the ALFA fan, the GRU median and paths, and the stop-loss" loading="lazy"><figcaption><strong>Figure 4.4.</strong> Price & projection tab for TCS: the ALFA fan, the GRU median and paths, and the stop-loss</figcaption></figure>
+<figure id="fig-chat_answer"><img src="figures/screens/chat_answer_r10.png" alt="Ask page: ALFA's answer to a two-part TCS question first, then our tested signal" loading="lazy"><figcaption><strong>Figure 4.5.</strong> Ask page: ALFA's answer to a two-part TCS question first, then our tested signal</figcaption></figure>
+
+<h2 id="42-experimental-setup">4.2 EXPERIMENTAL SETUP</h2>
+<h3 id="421-hardware-and-software">4.2.1 Hardware and Software</h3>
+<p><a href="#tab-software">Table 4.2</a> lists the software and hardware the project used, with the versions of the final test run.</p>
+<p class="caption" id="tab-software"><strong>Table 4.2.</strong> Software and hardware used</p>
+
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Used</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Models</td>
+<td>Python 3.13.15, NumPy 2.5.3 (our framework); PyTorch 2.14.1, chronos-forecasting 2.3.2 and the Kronos code at commit 67b630e, only for the optional layers</td>
+</tr>
+<tr>
+<td>Backend</td>
+<td>FastAPI 0.142.2, Uvicorn 0.54.0, fastapi-users 15.0.5, SQLite 3.54.1, yfinance 1.7.0, feedparser 6.0.14, openpyxl 3.1.5, casparser (optional; a stub in the tests)</td>
+</tr>
+<tr>
+<td>Frontend</td>
+<td>HTML, CSS and JavaScript with no framework; service worker (PWA)</td>
+</tr>
+<tr>
+<td>Testing</td>
+<td>pytest 9.1.1; Playwright 1.63.0 with Chromium; axe-playwright-python 0.1.8 (axe-core 4.12)</td>
+</tr>
+<tr>
+<td>Deployment</td>
+<td>Docker Compose, Caddy 2 (HTTPS), Ubuntu 24.04 VM</td>
+</tr>
+<tr>
+<td>Training hardware</td>
+<td>One Apple M4 Pro laptop CPU, 14 cores, 48 GB RAM; no GPU for ALFA</td>
+</tr>
+<tr>
+<td>Serving hardware</td>
+<td>2–4 GB RAM for the app; 12–16 GB with the agent and open models</td>
+</tr>
+</tbody>
+</table>
+<h3 id="422-datasets">4.2.2 Datasets</h3>
+<p>We collected 177,358 public files (8.1 GB) politely. <a href="#tab-datasets">Table 4.3</a> lists every dataset with its size and split.</p>
+<p class="caption" id="tab-datasets"><strong>Table 4.3.</strong> Datasets and splits</p>
+
+<table>
+<thead>
+<tr>
+<th>Dataset</th>
+<th>Size</th>
+<th>Split / use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Daily prices (ALFA)</td>
+<td>101 US and Indian equities, to the day the data was collected</td>
+<td>Price head split at the start of 2021; return model trained &lt; 2021, selected 2021–22, tested 2023–26</td>
+</tr>
+<tr>
+<td>Nifty 500 panel</td>
+<td>10 years of daily bars</td>
+<td>Path GRU, Chronos-2, Kronos: train ≤ 2021, select 2022–23, test 2024–26</td>
+</tr>
+<tr>
+<td>Pretraining text</td>
+<td>798,784 sequences of 128 tokens (~102M tokens)</td>
+<td>Masked language modelling</td>
+</tr>
+<tr>
+<td>Advisory set</td>
+<td>225,309 rows; 190 phrasings (127 trained, 63 held out)</td>
+<td>Train / validation (new date) / unseen (new wording)</td>
+</tr>
+<tr>
+<td>Wide price rows (generator v2)</td>
+<td>60,529 training rows on 440 more NSE shares</td>
+<td>Same splits as the advisory set</td>
+</tr>
+<tr>
+<td>Stock Q&amp;A set</td>
+<td>3,002 rows: train 2,244, validation 246, test 512; 2,752 short passage answers</td>
+<td>By stock and by template: 24 stocks and 35 templates only in test</td>
+</tr>
+<tr>
+<td>Passage index</td>
+<td>519,135 chunks</td>
+<td>Agent passage search</td>
+</tr>
+<tr>
+<td>BEIR FiQA-2018</td>
+<td>57,638 documents, 648 questions</td>
+<td>Retrieval benchmark</td>
+</tr>
+<tr>
+<td>User questions</td>
+<td>78 realistic questions</td>
+<td>End-to-end evaluation</td>
+</tr>
+</tbody>
+</table>
+<p>The stock Q&amp;A set was built for this project from 480 library templates and 10 CSV topics (455 used in training, 35 held out for testing), each filled with a real NSE or US stock (2,014 NSE rows, 988 US). Each answer, drafted with AI assistance to written rules, explains a dated snapshot of the app's own figures in plain English. A script checks every row: each figure exactly as in the facts (the server's own figure guard), the right company, and no double negatives, orders or unexplained terms. A first review of 165 answers found 58 problems; after new checks and rewrites all 3,002 rows pass. The 2,752 short answers for the generator's 128-token window were checked the same way; follow-up questions stay out of training.</p>
+<h3 id="423-performance-measurements">4.2.3 Performance Measurements</h3>
+<p><a href="#tab-perf">Table 4.4</a> gives the application's measured speed and memory.</p>
+<p class="caption" id="tab-perf"><strong>Table 4.4.</strong> Measured application performance</p>
+
+<table>
+<thead>
+<tr>
+<th>What</th>
+<th>Measured</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fresh install without PyTorch, memory</td>
+<td>133 MB idle; peak 222 MB across six pages (2.6 s of CPU)</td>
+</tr>
+<tr>
+<td>Live analysis of one stock</td>
+<td>About 4 s</td>
+</tr>
+<tr>
+<td>Chat answer from a handler</td>
+<td>Under 2 s</td>
+</tr>
+<tr>
+<td>Verdict on a stale cached panel</td>
+<td>0.8 s (95 s when the panel had to be rebuilt)</td>
+</tr>
+<tr>
+<td>Path GRU weights</td>
+<td>33 KB</td>
+</tr>
+<tr>
+<td>ALFA return generator, 10-day fan</td>
+<td>About 8 s on the laptop; 35 s on the Space's CPU</td>
+</tr>
+<tr>
+<td>Chronos-2-NSE / Kronos-NSE / Phi-4-mini on the GPU Space</td>
+<td>6.9 s / 4.3 s / 5.6 s</td>
+</tr>
+<tr>
+<td>ALFA agent server</td>
+<td>About 5.1–5.4 GB in use; 10.3 GB peak while loading (an earlier build)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="43-test-cases">4.3 TEST CASES</h2>
+<p>Testing checks two things: that the code works, and that every <em>measurement</em> in this report is honest (no leakage, no comparison on different rows, no check that cannot fail).</p>
+<h3 id="431-testing-plan">4.3.1 Testing Plan</h3>
+<p>All tests run with <code>pytest -q</code>. The suite was re-run on the final commit: <strong>2,482 passed, 1 skipped</strong> (2,270 unit and integration tests in 83 s; 212 browser tests in 4 min 52 s). <a href="#tab-suites">Table 4.5</a> splits it by suite.</p>
+<p class="caption" id="tab-suites"><strong>Table 4.5.</strong> Test suites</p>
+
+<table>
+<thead>
+<tr>
+<th>Suite</th>
+<th>Tests</th>
+<th>Covers</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tests/models</code> (ALFA)</td>
+<td>1,260</td>
+<td>Gradient checks, import guard, models, agent, retrieval, learning loop, faithfulness and share guards, registry</td>
+</tr>
+<tr>
+<td><code>tests/app</code> (StockIntel)</td>
+<td>1,011</td>
+<td>Accounts, sessions, quota, end-to-end API and security, chat routing over every NSE share, portfolio, funds, signals</td>
+</tr>
+<tr>
+<td><code>tests/ui</code> (browser)</td>
+<td>212</td>
+<td>Every page in Chromium at 360–1366 px, charts, navigation, axe accessibility</td>
+</tr>
+</tbody>
+</table>
+<h3 id="432-components-and-type-of-testing">4.3.2 Components and Type of Testing</h3>
+<p><a href="#tab-components">Table 4.6</a> gives the type of testing each component needs.</p>
+<p class="caption" id="tab-components"><strong>Table 4.6.</strong> Components and type of testing</p>
+
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Type</th>
+<th>Main checks</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Autograd and layers</td>
+<td>Numerical</td>
+<td>Every gradient matches finite differences</td>
+</tr>
+<tr>
+<td>Import guard</td>
+<td>Static</td>
+<td>No deep-learning library in ALFA's code</td>
+</tr>
+<tr>
+<td>Agent and data</td>
+<td>Integration</td>
+<td>Snapshots read no later bar; served rows match training rows</td>
+</tr>
+<tr>
+<td>Faithfulness guard</td>
+<td>Adversarial</td>
+<td>Invented, flipped-sign and partial figures are caught</td>
+</tr>
+<tr>
+<td>Registry</td>
+<td>Gate</td>
+<td>Loss alone cannot promote; other rows cannot be compared</td>
+</tr>
+<tr>
+<td>Accounts and API</td>
+<td>Security</td>
+<td>Anonymous, forged and logged-out sessions get 401; every route checked</td>
+</tr>
+<tr>
+<td>Front end</td>
+<td>Browser</td>
+<td>One heading per page, no cut-off labels, verdict before chart on phones</td>
+</tr>
+</tbody>
+</table>
+<p>Browser tests start a real server on 127.0.0.1 with synthetic prices, a signed-in test user and faked outside services, then drive Chromium through every page, checking for console errors, sideways scrolling, charts not named from their data and serious axe-core issues. Backend tests call the FastAPI app in-process and over HTTP. The most valuable tests pin how numbers are made: a snapshot must stay identical when every bar after its date is changed, so no feature can read the future, and two deliberate mutations of the scaling made these tests fail.</p>
+<h3 id="433-representative-test-cases">4.3.3 Representative Test Cases</h3>
+<p>The suite has 2,483 cases; <a href="#tab-cases">Table 4.7</a> lists representative ones as input and expected output. Every one passed on the final commit.</p>
+<p class="caption" id="tab-cases"><strong>Table 4.7.</strong> Representative test cases with input and expected output</p>
+
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Test (file)</th>
+<th>Input</th>
+<th>Expected output</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>test_matmul</code> (gradcheck)</td>
+<td>Random float64 matrices</td>
+<td>Analytic gradient equals finite-difference gradient within tolerance</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>test_no_deep_learning_library_is_imported</code> (import guard)</td>
+<td>Every source file in the from-scratch folders</td>
+<td>No import of torch, tensorflow, keras or transformers</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>test_an_invented_figure_is_caught</code> (faithfulness)</td>
+<td>Answer states 18.25 where evidence states 18.2</td>
+<td>18.25 is listed as unsupported</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>test_a_flipped_sign_is_still_caught</code></td>
+<td>Answer "+5.6%", evidence "−5.6%"</td>
+<td>Flagged as unsupported</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>test_screen_swaps_in_the_refusal_and_reports_why</code></td>
+<td>Answer with one unsupported figure</td>
+<td>Refusal text replaces it; reason names the figure</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>test_a_snapshot_reads_no_bar_after_the_one_asked_for</code> (agent)</td>
+<td>Price file whose bars after the as-of date are altered</td>
+<td>Snapshot identical to one built before the change</td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>test_an_as_of_before_the_first_bar_is_an_error</code></td>
+<td>As-of date earlier than the data</td>
+<td>Explicit error, not an empty answer</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>test_an_undated_document_is_dropped_rather_than_dated_by_its_download</code> (retrieval)</td>
+<td>Document with only a fetch time</td>
+<td>Not in the as-of index</td>
+</tr>
+<tr>
+<td>9</td>
+<td><code>test_an_unjudged_turn_is_kept_but_left_out_of_a_replay</code> (learning)</td>
+<td>Log with judged and unjudged turns</td>
+<td>Replay training set contains only judged turns</td>
+</tr>
+<tr>
+<td>10</td>
+<td><code>test_the_agent_says_it_does_not_know_rather_than_guessing</code></td>
+<td>Agent-judge cache miss</td>
+<td>Verdict "unjudged", never a guess</td>
+</tr>
+<tr>
+<td>11</td>
+<td><code>test_a_candidate_is_refused_when_only_its_loss_would_have_promoted_it</code> (registry)</td>
+<td>Candidate with better loss, worse generation</td>
+<td>Refused; served model unchanged</td>
+</tr>
+<tr>
+<td>12</td>
+<td><code>test_anonymous_probe_gets_401</code> (accounts)</td>
+<td>Request to a private route without a cookie</td>
+<td>HTTP 401</td>
+</tr>
+<tr>
+<td>13</td>
+<td><code>test_login_sets_a_host_only_secure_http_only_lax_cookie</code></td>
+<td>Valid email and password</td>
+<td><code>__Host-</code> cookie with Secure, HttpOnly, SameSite=Lax</td>
+</tr>
+<tr>
+<td>14</td>
+<td><code>test_the_old_cookie_gets_401_after_logout</code></td>
+<td>Cookie reused after logout</td>
+<td>HTTP 401</td>
+</tr>
+<tr>
+<td>15</td>
+<td><code>test_every_route_is_one_the_anonymous_walk_checks</code> (end-to-end)</td>
+<td>All 79 routes of the app</td>
+<td>Each is public by design or refuses an anonymous call</td>
+</tr>
+<tr>
+<td>16</td>
+<td><code>test_one_users_requests_do_not_use_up_another_users_limit</code></td>
+<td>Two users, one at the limit</td>
+<td>Second user still served</td>
+</tr>
+<tr>
+<td>17</td>
+<td><code>test_missing_fundamentals_are_unavailable_not_invented</code></td>
+<td>Stock with no fundamentals</td>
+<td>"Unavailable" with the reason, no figure</td>
+</tr>
+<tr>
+<td>18</td>
+<td><code>test_chat_replies_read_at_plain_language_grade</code></td>
+<td>Every chat reply template</td>
+<td>Flesch–Kincaid grade within the plain-language bound</td>
+</tr>
+<tr>
+<td>19</td>
+<td><code>test_charging_stops_exactly_at_the_limit</code> (quota)</td>
+<td>11th AI request in a day</td>
+<td>Refused with the limit and reset time</td>
+</tr>
+<tr>
+<td>20</td>
+<td><code>test_nse_momentum_formula_matches_hand_computation</code> (signals)</td>
+<td>Small price panel</td>
+<td>Scores equal a hand calculation</td>
+</tr>
+<tr>
+<td>21</td>
+<td><code>test_simulator_fills_at_next_open_not_at_the_signal_close</code></td>
+<td>Signal on day t</td>
+<td>Trade filled at day t+1 open</td>
+</tr>
+<tr>
+<td>22</td>
+<td><code>test_a_new_password_from_the_command_signs_in_and_signs_the_old_sessions_out</code></td>
+<td>CLI password reset</td>
+<td>New password works; old sessions get 401</td>
+</tr>
+<tr>
+<td>23</td>
+<td><code>test_every_page_has_exactly_one_h1</code> (browser)</td>
+<td>Every page</td>
+<td>Exactly one level-1 heading</td>
+</tr>
+<tr>
+<td>24</td>
+<td><code>test_on_a_phone_the_verdict_comes_before_the_chart</code></td>
+<td>Stock page at 360 px</td>
+<td>Verdict above the chart in reading order</td>
+</tr>
+<tr>
+<td>25</td>
+<td><code>test_a_sure_price_answer_a_guard_refuses_is_replaced_by_our_codes_sentence_and_the_turn_says_whose</code> (agent)</td>
+<td>Sure answer naming another share, or with a wrong trend word</td>
+<td>Our code's price sentence is served; the turn gives the guard's reason and says our code wrote it</td>
+</tr>
+<tr>
+<td>26</td>
+<td><code>test_a_facts_reply_answers_from_a_line_of_the_share_its_passage_left_out_and_lists_it_with_the_facts</code></td>
+<td>P/E question whose passage left out the P/E line</td>
+<td>Reply gives the P/E from the share's facts, claims no gap, and lists the line with the facts used</td>
+</tr>
+<tr>
+<td>27</td>
+<td><code>test_a_stale_panel_is_served_at_once_while_one_background_download_replaces_it</code> (app data)</td>
+<td>Eight requests after the 12-hour cache runs out, with Yahoo up or down</td>
+<td>All eight get the cached panel at once; one download only</td>
+</tr>
+</tbody>
+</table>
+<h3 id="434-real-browser-checks">4.3.4 Real-Browser Checks</h3>
+<p>Four checks ran the finished app in Chromium with the served model and fresh temporary accounts, and judged every answer against Yahoo's own figures. The first found 17 defects no automated test had caught, such as a wrong-share answer at full confidence, a "60-day high" label on the worst fall within 60 days, and two P/Es on one page. The second found 13 fixed, 3 not and 1 only partly seen, and a serious new one: every share read "outside the Nifty 200" on a day Yahoo sent without closes. The third, on the committed fixes, found 5 failures; the worst, a panel cached by old code, blocked every verdict. The fourth passed all 5 and the whole regression pass (<a href="#tab-browser">Table 4.8</a>); its one new finding, an unlabelled 52-week range on adjusted prices, was fixed in the final build.</p>
+<p class="caption" id="tab-browser"><strong>Table 4.8.</strong> Real-browser checks: questions judged against Yahoo's own figures</p>
+
+<table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Expected (Yahoo's figures)</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>how volatile is zomato</td>
+<td>Eternal (ETERNAL.NS): 20-day volatility 32.2%</td>
+<td>Pass (TCS's figure in the first check)</td>
+</tr>
+<tr>
+<td>what is the p/e of tcs ?</td>
+<td>P/E 16.9, the same as on the stock page</td>
+<td>Pass (17.7 in the first check)</td>
+</tr>
+<tr>
+<td>is hdfc bank in a correction</td>
+<td>20.4% below its highest close of the past year, so a bear market</td>
+<td>Pass (19.0% on adjusted closes in the third check)</td>
+</tr>
+<tr>
+<td>how volatile is tcs and what is its p/e ?</td>
+<td>Both parts: 20-day volatility 27.6% and P/E 16.9</td>
+<td>Pass (one part only in the third check)</td>
+</tr>
+<tr>
+<td>should I sell reliance</td>
+<td>The holder's verdict: sell at rebalance, rank 129 of 197</td>
+<td>Pass (blocked by the old panel in the third check)</td>
+</tr>
+<tr>
+<td>should I buy campus.ns</td>
+<td>No signal (outside the Nifty 200); our code's sentence where ALFA held back: Rs. 195.69, 20-day volatility 31.3%</td>
+<td>Pass</td>
+</tr>
+<tr>
+<td>how is your mom doing</td>
+<td>A polite refusal, one charge to the daily allowance</td>
+<td>Pass (two charges in the third check)</td>
+</tr>
+</tbody>
+</table>
+<p>An independent review of the final fix round raised 22 findings; 21 held and were fixed, each with a test that fails without its fix. The last two fixes (the 52-week range and the background panel refresh) are covered by tests but were not re-checked in a browser.</p>
+<h3 id="435-deployment-gate-check">4.3.5 Deployment Gate Check</h3>
+<p><code>check_gate.sh</code> is designed to run against the live server after every deployment (<a href="#tab-gate">Table 4.9</a>).</p>
+<p class="caption" id="tab-gate"><strong>Table 4.9.</strong> Deployment gate check, input and expected output</p>
+
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Request</th>
+<th>Expected</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Service is up</td>
+<td><code>GET /health</code></td>
+<td>200</td>
+</tr>
+<tr>
+<td>Private data is refused</td>
+<td><code>GET /portfolio</code>, <code>/portfolio/analysis</code>, <code>/reports</code>, <code>/users/me</code>, <code>/ui/search?q=a</code>, <code>/ui/stock/TCS/analyst</code> without a cookie</td>
+<td>401 <code>{"detail":"Unauthorized"}</code></td>
+</tr>
+<tr>
+<td>Nothing else is open</td>
+<td>TCP connect to the other service ports</td>
+<td>Refused or filtered</td>
+</tr>
+<tr>
+<td>Headers pass the proxy</td>
+<td><code>HEAD /</code></td>
+<td>CSP, X-Frame-Options, Referrer-Policy, nosniff and HSTS present</td>
+</tr>
+</tbody>
+</table>
+<h2 id="44-safety-measures">4.4 SAFETY MEASURES</h2>
+<p>The project is software only, so its safety work is cyber-security and care with data. The product protects each user's account and data, and the build kept real files, passwords and personal details safe while we tested.</p>
+<ul>
+<li><strong>Passwords and sessions:</strong> Argon2id hashing (m = 19,456 KiB, t = 2, p = 1); a 15-character minimum; <code>__Host-</code> session cookies.</li>
+<li><strong>Requests:</strong> a strict Content Security Policy (no inline script or style, nothing loaded from another site); per-user limits of 120 requests a minute and 10 AI answers a day.</li>
+<li><strong>Network:</strong> only port 443 is public; the ALFA agent sits on a private network; a test walks all 79 routes as an anonymous caller, and the gate script (Section 4.3.5) repeats the check on the live server.</li>
+<li><strong>During the build:</strong> measurements and browser checks ran on temporary copies of the data and the database (file hashes matched before and after), with the test servers on 127.0.0.1 only. Temporary accounts had generated passwords that were never written down; the auth secret sat in a file only the user could read and was deleted afterwards; from the second browser check on, no personal contact address was sent to outside services.</li>
+<li><strong>Data:</strong> the collector honours each site's robots.txt.</li>
+</ul>
+<p>Errors are reported, never hidden:</p>
+<ul>
+<li><strong>No silent fallbacks:</strong> a failed data source raises "data unavailable" with the source; a down agent returns 503 with a reason; over-limit requests return 429 with the reset time.</li>
+<li><strong>Validation once, at the boundary:</strong> prices (dates, duplicates, high ≥ low), uploads (size cap, safe Excel parsing) and request bodies.</li>
+<li><strong>Named refusals:</strong> the agent says which check stopped it (no subject, unclear question, missing facts, unsupported figure, low confidence).</li>
+<li><strong>Frontend:</strong> each panel loads separately, and late replies never overwrite a newer panel.</li>
+</ul><label class="mark"><input type="checkbox" data-mark="03-implementation.html"> I have read this page</label><nav class="pager"><a href="02-design.html">← How the system is designed</a><a href="04-results.html">What was measured →</a></nav></main><button id="top" type="button" aria-label="Back to top">↑</button><script src="search-index.js"></script><script src="diagrams.js"></script><script src="site.js"></script></body></html>
